@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Book PDF parser</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; color: #222; }
+  h1 { font-size: 1.4rem; }
+  form { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; padding: 1rem; border: 1px dashed #aaa; border-radius: 8px; }
+  button { padding: .4rem 1rem; cursor: pointer; }
+  table { width: 100%; border-collapse: collapse; margin-top: 1.5rem; }
+  th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid #eee; vertical-align: top; }
+  .status-parsed { color: #1a7f37; } .status-failed { color: #cf222e; } .status-parsing { color: #9a6700; }
+  pre { white-space: pre-wrap; background: #f6f8fa; padding: 1rem; border-radius: 6px; max-height: 60vh; overflow: auto; }
+  .muted { color: #666; font-size: .9em; }
+</style>
+</head>
+<body>
+<h1>Book PDF parser</h1>
+<form id="upload">
+  <input type="file" name="file" accept="application/pdf,.pdf" required>
+  <label><input type="checkbox" id="tables" checked> extract tables</label>
+  <label><input type="checkbox" id="ocr" checked> OCR scanned pages</label>
+  <button type="submit">Upload &amp; parse</button>
+  <span id="msg" class="muted"></span>
+</form>
+
+<table>
+  <thead><tr><th>File</th><th>Status</th><th>Pages</th><th>Time</th><th></th></tr></thead>
+  <tbody id="books"></tbody>
+</table>
+
+<div id="preview"></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+$("#upload").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const qs = new URLSearchParams({ extract_tables: $("#tables").checked, ocr: $("#ocr").checked });
+  $("#msg").textContent = "Uploading…";
+  const r = await fetch(`/books?${qs}`, { method: "POST", body: fd });
+  const body = await r.json();
+  $("#msg").textContent = r.ok ? `Uploaded ${body.filename}` : `Error: ${body.detail}`;
+  if (r.ok) e.target.reset();
+  refresh();
+});
+
+async function refresh() {
+  const list = await (await fetch("/books")).json();
+  $("#books").innerHTML = list.map((b) => `
+    <tr>
+      <td>${esc(b.title || b.filename)}<div class="muted">${esc(b.id)} · ${(b.size_bytes/1048576).toFixed(1)} MB</div>
+          ${b.error ? `<div class="status-failed">${esc(b.error)}</div>` : ""}
+          ${b.warnings.map((w) => `<div class="muted">⚠ ${esc(w)}</div>`).join("")}</td>
+      <td class="status-${b.status}">${b.status}</td>
+      <td>${b.status === "parsing" ? `${b.pages_done}/${b.page_count ?? "?"}` : (b.page_count ?? "")}</td>
+      <td>${b.parse_seconds != null ? b.parse_seconds + " s" : ""}</td>
+      <td>${b.status === "parsed"
+            ? `<a href="#" onclick="preview('${b.id}');return false">preview</a> ·
+               <a href="/books/${b.id}/text" target="_blank">text</a> ·
+               <a href="/books/${b.id}/parsed" target="_blank">json</a>`
+            : ""}
+          ${b.status !== "parsing" ? ` · <a href="#" onclick="reparse('${b.id}');return false">re-parse</a>` : ""}</td>
+    </tr>`).join("");
+  if (list.some((b) => b.status === "parsing")) setTimeout(refresh, 1000);
+}
+
+async function reparse(id) {
+  const qs = new URLSearchParams({ extract_tables: $("#tables").checked, ocr: $("#ocr").checked });
+  await fetch(`/books/${id}/parse?${qs}`, { method: "POST" });
+  refresh();
+}
+
+async function preview(id) {
+  const d = await (await fetch(`/books/${id}/parsed`)).json();
+  const tables = d.pages.reduce((n, p) => n + p.tables.length, 0);
+  const ocr = d.pages.filter((p) => p.method === "ocr").length;
+  const toc = d.toc.map((t) => `${"  ".repeat(t.level - 1)}${t.title} (p. ${t.page})`).join("\n");
+  const sample = d.pages.slice(0, 5).map((p) => `--- page ${p.number} [${p.method}] ---\n${p.text}`).join("\n\n");
+  $("#preview").innerHTML = `
+    <h2>${esc(d.metadata.title || d.filename)}</h2>
+    <p class="muted">${d.page_count} pages · ${tables} tables · ${ocr} OCR'd pages</p>
+    ${toc ? `<h3>Table of contents</h3><pre>${esc(toc)}</pre>` : ""}
+    <h3>First pages</h3><pre>${esc(sample)}</pre>`;
+}
+
+refresh();
+</script>
+</body>
+</html>

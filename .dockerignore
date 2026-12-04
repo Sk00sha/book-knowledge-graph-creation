@@ -8,3 +8,4 @@ __pycache__/
 !.env.example
 README.md
 docker/minio-data/
+data/
