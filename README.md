@@ -1,7 +1,8 @@
 # book-knowledge-graph-creation
 
-Sample project scaffold (no application code included yet — see `pyproject.toml`
-for the installed dependencies).
+Upload book PDFs and parse them into structured text (pages, table of contents,
+metadata, tables, OCR for scanned pages) — the first step towards building a
+knowledge graph from a book.
 
 ## Stack
 
@@ -20,8 +21,52 @@ cp .env.example .env
 uv run uvicorn app.main:app --reload
 ```
 
-(`app/main.py` doesn't exist yet — add your FastAPI entrypoint there, or
-point the command above at wherever you put `app = FastAPI()`.)
+Then open **http://localhost:8000**, pick a PDF and click *Upload & parse*.
+The page shows parsing progress, and once done you can preview the result or
+open the plain text / JSON. Uploads and results are stored under `data/`
+(`STORAGE_BACKEND=local`), so no MinIO is needed for local runs.
+
+### Parse from the command line (no server)
+
+```bash
+uv run python scripts/parse_pdf.py path/to/book.pdf
+```
+
+```bash
+uv run python scripts/parse_pdf.py path/to/book.pdf -o book.json
+```
+
+```bash
+uv run python scripts/parse_pdf.py path/to/book.pdf --text -o book.txt
+```
+
+Flags: `--no-tables` (faster), `--no-ocr`, `--lang eng+deu`.
+
+### API
+
+Interactive docs: http://localhost:8000/docs
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `POST` | `/books` | Upload a PDF (multipart field `file`). Parsing starts in the background. Query: `parse`, `extract_tables`, `ocr` |
+| `GET` | `/books` | List uploaded books with status |
+| `GET` | `/books/{id}` | Status: `uploaded` / `parsing` (with `pages_done`) / `parsed` / `failed` |
+| `POST` | `/books/{id}/parse` | Re-run the parser |
+| `GET` | `/books/{id}/parsed` | Full result as JSON |
+| `GET` | `/books/{id}/text` | Plain text (pages separated by form feeds) |
+| `GET` | `/books/{id}/pages/{n}` | One page (text, extraction method, tables) |
+
+```bash
+curl -F file=@book.pdf http://localhost:8000/books
+```
+
+### How parsing works (`app/parsing/pdf_parser.py`)
+
+- **PyMuPDF** extracts text per page in reading order, plus metadata and the
+  PDF outline (table of contents). Words hyphenated across lines are re-joined.
+- Pages with almost no text layer (`OCR_MIN_CHARS`) are rendered and OCR'd with
+  **Tesseract**, if it is installed (otherwise a warning is recorded).
+- **pdfplumber** extracts tables (`EXTRACT_TABLES`, can be disabled per request).
 
 ## Local development (with Docker)
 
@@ -32,7 +77,7 @@ docker compose up --build
 
 This starts:
 
-- `backend` — FastAPI app on http://localhost:8000
+- `backend` — FastAPI app on http://localhost:8000 (uses MinIO for storage)
 - `minio` — S3 API on http://localhost:9000, console on http://localhost:9001
 - `createbuckets` — one-shot job that creates the `MINIO_BUCKET` bucket on startup
 

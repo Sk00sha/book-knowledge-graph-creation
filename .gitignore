@@ -20,3 +20,6 @@ uv.lock.bak
 
 # Docker
 docker/minio-data/
+
+# Local storage for uploaded books / parse results
+data/
