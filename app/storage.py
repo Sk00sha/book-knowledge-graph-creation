@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import time
+import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol
 
@@ -15,6 +19,22 @@ class Storage(Protocol):
     def get_bytes(self, key: str) -> bytes: ...
     def exists(self, key: str) -> bool: ...
     def list_prefixes(self, prefix: str) -> list[str]: ...
+
+
+def _retry_on_windows_lock(fn: Callable, attempts: int = 10):
+    """Retry fn on PermissionError.
+
+    On Windows a file can't be replaced (or sometimes opened) while another
+    handle has it open, e.g. a concurrent status request reading book.json,
+    or antivirus / the search indexer scanning it. These locks are transient.
+    """
+    for attempt in range(attempts):
+        try:
+            return fn()
+        except PermissionError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(0.05 * (attempt + 1))
 
 
 class LocalStorage:
@@ -31,13 +51,16 @@ class LocalStorage:
     def put_bytes(self, key: str, data: bytes, content_type: str = "application/octet-stream") -> None:
         path = self._path(key)
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.tmp")
         tmp.write_bytes(data)
-        tmp.replace(path)
+        try:
+            _retry_on_windows_lock(lambda: os.replace(tmp, path))
+        finally:
+            tmp.unlink(missing_ok=True)
 
     def get_bytes(self, key: str) -> bytes:
         try:
-            return self._path(key).read_bytes()
+            return _retry_on_windows_lock(self._path(key).read_bytes)
         except FileNotFoundError as exc:
             raise KeyError(key) from exc
 

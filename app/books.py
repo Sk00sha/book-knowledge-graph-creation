@@ -126,8 +126,11 @@ def run_parse(storage: Storage, book_id: str, extract_tables: bool | None = None
         nonlocal last_save
         book.pages_done, book.page_count = done, total
         if time.monotonic() - last_save > 1.0:  # don't hammer storage
-            save_book(storage, book)
             last_save = time.monotonic()
+            try:
+                save_book(storage, book)
+            except OSError as exc:  # a missed progress update must not fail the parse
+                log.warning("could not save progress for %s: %s", book_id, exc)
 
     started = time.monotonic()
     try:
